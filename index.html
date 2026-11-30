@@ -40,9 +40,11 @@
 
 <div class="card" id="card0">
   <h2>第 0 步：过桥（确认第 1 次）</h2>
-  <p class="desc">你的测试币现在在 Ethereum Sepolia 上，先跨到 Base Sepolia 才能部署。点下面按钮打开官方桥：方向选 <b>From = Sepolia、To = Base Sepolia</b>（别选反、别选主网），金额填 <b>0.02</b>，点 <b>Deposit</b> 并在 OKX 弹窗里确认。等几分钟到账后，<b>用浏览器后退回到这一页</b>，继续第 1 步。</p>
-  <a class="btn secondary" href="https://bridge.base.org" target="_blank" rel="noopener">打开官方桥 bridge.base.org</a>
-  <p class="small">提醒：过桥只点一次，点了 Deposit 之后耐心等到账，不要重复点。</p>
+  <p class="desc">你的测试币现在在 <b>Ethereum Sepolia</b> 上，先跨 <b>0.02</b> 个到 Base Sepolia 才能部署。这一步<b>就在本页里完成</b>，不用跳去别的网站：点下面蓝色大按钮，如果页面提示网络不对，先点黑色按钮一键切到 Ethereum Sepolia，再点一次蓝色大按钮，然后在 OKX 弹窗里确认。发出后本页会每 10 秒自动帮你查到账，你什么都不用点，等它显示到账再做第 1 步。</p>
+  <button class="btn" id="btnBridge" style="font-size:22px">第 0 步：过桥 0.02 ETH 到 Base</button>
+  <button class="btn secondary" id="btnSwitchSepolia" style="display:none">一键切换到 Ethereum Sepolia 网络</button>
+  <div class="status" id="status0">状态：未开始</div>
+  <p class="small">提醒：过桥只点一次。点了确认之后耐心等到账，不要重复点；过桥不会丢币，慢一点而已。</p>
 </div>
 
 <div class="card" id="card1">
@@ -89,9 +91,26 @@ const CHAIN_HEX = "0x14a34";
 const EXPLORER = "https://sepolia.basescan.org";
 const DCA_MEMO = "StockDCA test #1 50/50";
 
+// ===== 第 0 步过桥（Ethereum Sepolia -> Base Sepolia，官方 L1StandardBridge） =====
+const SEPOLIA_CHAIN_ID = 11155111;
+const SEPOLIA_CHAIN_HEX = "0xaa36a7";
+const SEPOLIA_EXPLORER = "https://sepolia.etherscan.io";
+const L1_BRIDGE_ADDRESS = "0xfd0Bf71F60660E2f608ed56e1659C450eB113120";
+const BRIDGE_ABI = [
+  "function depositETHTo(address _to, uint32 _minGasLimit, bytes _extraData) payable"
+];
+const BRIDGE_AMOUNT_ETH = "0.02";
+const BRIDGE_MIN_GAS_LIMIT = 200000;
+const BASE_SEPOLIA_RPC = "https://sepolia.base.org";
+
 let provider = null;
 let signer = null;
 let userAddress = null;
+let bridgeProvider = null;
+let bridgeSigner = null;
+let bridgeSent = false;
+let bridgeFailed = false;
+let bridgeTxHash = null;
 let checksPassed = false;
 let setupAddress = null, dcaAddress = null, aaplAddress = null, nvdaAddress = null;
 
@@ -267,6 +286,162 @@ async function runDca() {
   }
 }
 
+// ===== 第 0 步：页面内过桥 =====
+function l1TxLink(hash) {
+  return '<a class="tx" href="' + SEPOLIA_EXPLORER + '/tx/' + hash + '" target="_blank" rel="noopener">' + hash + '</a>';
+}
+function bridgeError(e) {
+  const msg = (e && (e.shortMessage || e.message)) || String(e);
+  const code = e && (e.code || (e.info && e.info.error && e.info.error.code));
+  if (code === "ACTION_REJECTED" || code === 4001 || /user rejected|denied/i.test(msg)) {
+    return "你点了取消，这笔没有发出去。准备好了再点一次蓝色大按钮就行。";
+  }
+  if (/insufficient funds/i.test(msg)) {
+    return "Ethereum Sepolia 上的测试 ETH 不够 0.02 个。先别重试，截图发回聊天。";
+  }
+  return "出错了：" + msg.slice(0, 220) + "。先别重试，截图发回聊天。";
+}
+
+// 第 0 步自己的硬校验：地址必须是测试钱包、网络必须是 Ethereum Sepolia（11155111）
+async function refreshBridgeChecks() {
+  const st = $("status0");
+  if (!bridgeProvider || !bridgeSigner) return false;
+  let addr = "";
+  try { addr = await bridgeSigner.getAddress(); } catch (e) { /* 读不到按不对处理 */ }
+  let chainId = 0;
+  try {
+    const net = await bridgeProvider.getNetwork();
+    chainId = Number(net.chainId);
+  } catch (e) { /* 读不到按不对处理 */ }
+  const addrOk = !!addr && addr.toLowerCase() === EXPECTED_ADDRESS.toLowerCase();
+  const netOk = chainId === SEPOLIA_CHAIN_ID;
+  if (!addrOk) {
+    setStatus(st, "状态：现在连上的不是测试钱包 ❌<br>当前地址：<span class='addr'>" + addr + "</span><br>请在 OKX 里切回测试钱包账户（0x1111…fefa），然后<b>刷新本页</b>再点蓝色大按钮。", "err");
+    $("btnSwitchSepolia").style.display = "none";
+    return false;
+  }
+  if (!netOk) {
+    setStatus(st, "状态：地址对了 ✅，但网络不是 Ethereum Sepolia ❌<br>过桥要先在这条链上操作。点下面黑色按钮一键切换，切好后<b>再点一次蓝色大按钮</b>。", "err");
+    $("btnSwitchSepolia").style.display = "block";
+    return false;
+  }
+  $("btnSwitchSepolia").style.display = "none";
+  return true;
+}
+
+async function switchSepolia() {
+  const st = $("status0");
+  try {
+    await window.ethereum.request({
+      method: "wallet_switchEthereumChain",
+      params: [{ chainId: SEPOLIA_CHAIN_HEX }]
+    });
+  } catch (e) {
+    if (e && (e.code === 4902 || /not.*added|Unrecognized chain/i.test(e.message || ""))) {
+      try {
+        await window.ethereum.request({
+          method: "wallet_addEthereumChain",
+          params: [{
+            chainId: SEPOLIA_CHAIN_HEX,
+            chainName: "Ethereum Sepolia",
+            nativeCurrency: { name: "ETH", symbol: "ETH", decimals: 18 },
+            rpcUrls: ["https://ethereum-sepolia-rpc.publicnode.com"],
+            blockExplorerUrls: [SEPOLIA_EXPLORER]
+          }]
+        });
+      } catch (e2) {
+        setStatus(st, "状态：" + bridgeError(e2), "err");
+        return;
+      }
+    } else {
+      setStatus(st, "状态：" + bridgeError(e), "err");
+      return;
+    }
+  }
+  $("btnSwitchSepolia").style.display = "none";
+  $("btnBridge").disabled = false;
+  setStatus(st, "状态：已切到 Ethereum Sepolia ✅ 再点一次上面的蓝色大按钮，继续过桥。", "ok");
+  // 切换后重建 provider 并复查一次，避免读到旧网络
+  try {
+    bridgeProvider = new ethers.BrowserProvider(window.ethereum);
+    bridgeSigner = await bridgeProvider.getSigner();
+    await refreshBridgeChecks();
+  } catch (e) { /* 复查失败不阻塞，下次点按钮会再查 */ }
+}
+
+function watchBridgeTx(tx) {
+  tx.wait().then((rc) => {
+    if (!rc || rc.status !== 1) {
+      bridgeFailed = true;
+      setStatus($("status0"), "状态：过桥交易在链上失败了 ❌ 先别重试，截图发回聊天，管线来判断。<br>过桥交易：" + l1TxLink(tx.hash), "err");
+    }
+  }).catch(() => { /* 回执查询失败不打扰，以余额轮询结果为准 */ });
+}
+
+async function pollBaseArrival() {
+  const st = $("status0");
+  const readProvider = new ethers.JsonRpcProvider(BASE_SEPOLIA_RPC);
+  const started = Date.now();
+  const LIMIT = 10 * 60 * 1000;
+  while (Date.now() - started < LIMIT) {
+    if (bridgeFailed) return;
+    try {
+      const bal = await readProvider.getBalance(EXPECTED_ADDRESS);
+      if (bal > 0) {
+        setStatus(st, "状态：✅ 测试币已到账，可以继续第 1 步。<br>Base Sepolia 余额：" + ethers.formatEther(bal) + " ETH<br>过桥交易：" + l1TxLink(bridgeTxHash), "ok");
+        return;
+      }
+    } catch (e) { /* 读不到就继续等 */ }
+    const waited = Math.round((Date.now() - started) / 1000);
+    setStatus(st, "状态：过桥已发出 ✅ 还在等到账（已等 " + waited + " 秒，一般 1–3 分钟）。本页每 10 秒自动查一次，你什么都不用点，别关页面。<br>过桥交易：" + l1TxLink(bridgeTxHash), "wait");
+    await new Promise((r) => setTimeout(r, 10000));
+  }
+  if (!bridgeFailed) {
+    setStatus(st, "状态：等了 10 分钟还没查到到账。过桥不会丢，<b>稍后再来本页查看</b>：重新打开本页、做完第 1 步连接后，页面会显示 Base Sepolia 余额，约 0.02 就是到了。<br>过桥交易：" + l1TxLink(bridgeTxHash), "wait");
+  }
+}
+
+async function bridgeMain() {
+  const st = $("status0");
+  const btn = $("btnBridge");
+  if (bridgeSent) return;
+  if (typeof ethers === "undefined") {
+    setStatus(st, "状态：页面组件没加载出来（网络问题）。请检查网络后刷新本页。", "err");
+    return;
+  }
+  if (!window.ethereum) {
+    setStatus(st, "状态：没检测到钱包。请确认你是在 <b>OKX App 的内置浏览器</b>里打开本页（不要用普通浏览器）。", "err");
+    return;
+  }
+  btn.disabled = true;
+  try {
+    setStatus(st, "状态：正在连接钱包（这一步只是连接、不花钱）…", "wait");
+    bridgeProvider = new ethers.BrowserProvider(window.ethereum);
+    await bridgeProvider.send("eth_requestAccounts", []);
+    bridgeSigner = await bridgeProvider.getSigner();
+    if (!(await refreshBridgeChecks())) return; // 校验没过：按钮保持禁用，按状态框提示处理（切网按钮会重新启用它）
+    // 用 ethers Interface 按 ABI 在页内编码 depositETHTo 调用（选择器由 ethers 计算，不手写）
+    const iface = new ethers.Interface(BRIDGE_ABI);
+    const data = iface.encodeFunctionData("depositETHTo", [EXPECTED_ADDRESS, BRIDGE_MIN_GAS_LIMIT, "0x"]);
+    setStatus(st, "状态：请在 OKX 弹窗里点<b>确认</b>（第 1 次）——把 0.02 个测试 ETH 从 Ethereum Sepolia 跨到 Base Sepolia…", "wait");
+    const tx = await bridgeSigner.sendTransaction({
+      to: L1_BRIDGE_ADDRESS,
+      data: data,
+      value: ethers.parseEther(BRIDGE_AMOUNT_ETH)
+    });
+    bridgeSent = true;
+    bridgeTxHash = tx.hash;
+    setStatus(st, "状态：过桥已发出 ✅ 正在等 Base Sepolia 到账，本页每 10 秒自动查一次，你什么都不用点，别关页面。<br>过桥交易：" + l1TxLink(tx.hash), "wait");
+    watchBridgeTx(tx);
+    pollBaseArrival();
+  } catch (e) {
+    setStatus(st, "状态：" + bridgeError(e), "err");
+    btn.disabled = false;
+  }
+}
+
+$("btnBridge").addEventListener("click", bridgeMain);
+$("btnSwitchSepolia").addEventListener("click", switchSepolia);
 $("btnConnect").addEventListener("click", connect);
 $("btnSwitch").addEventListener("click", switchNetwork);
 $("btnDeploy").addEventListener("click", deploy);
