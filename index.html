@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Base Stocks 部署工具（测试网）</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; margin: 0; padding: 16px; background: #f6f7f9; color: #111; }
+  h1 { font-size: 22px; margin: 4px 0 8px; }
+  .warn { background: #fff4e5; border: 1px solid #f0b429; border-radius: 12px; padding: 12px 14px; font-size: 15px; line-height: 1.6; margin-bottom: 16px; }
+  .card { background: #fff; border-radius: 16px; padding: 18px 16px; margin-bottom: 16px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+  .card h2 { font-size: 19px; margin: 0 0 8px; }
+  .desc { font-size: 15px; line-height: 1.65; color: #333; margin: 6px 0 12px; }
+  .btn { display: block; width: 100%; min-height: 60px; font-size: 19px; font-weight: 600; border: none; border-radius: 14px; background: #0052ff; color: #fff; padding: 14px; margin: 8px 0; text-align: center; text-decoration: none; cursor: pointer; }
+  .btn:disabled { background: #b9c2cc; cursor: not-allowed; }
+  .btn.secondary { background: #111; }
+  .status { font-size: 15px; margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: #eef1f4; line-height: 1.6; word-break: break-all; }
+  .status.ok { background: #e3f7e8; }
+  .status.err { background: #fde8e8; color: #9b1c1c; }
+  .status.wait { background: #fff4e5; }
+  .addr { font-family: ui-monospace, Menlo, monospace; font-size: 13px; word-break: break-all; }
+  a.tx { color: #0052ff; }
+  .small { font-size: 13px; color: #666; line-height: 1.6; }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/ethers@6.13.5/dist/ethers.umd.min.js"></script>
+<script>
+  if (typeof ethers === "undefined") {
+    document.write('<script src="https://unpkg.com/ethers@6.13.5/dist/ethers.umd.min.js"><\/script>');
+  }
+</script>
+</head>
+<body>
+<h1>Base Stocks 部署工具</h1>
+<div class="warn">
+  ⚠️ 全程只用<b>测试钱包</b>、只在<b>测试网</b>，花的都是免费测试币，<b>不是真钱</b>。<br>
+  请在 <b>OKX App 的内置浏览器</b>里打开本页，并确认 OKX 当前选中的是测试钱包账户。<br>
+  全程一共点 <b>3 次确认</b>：过桥 1 次、部署 1 次、定投 1 次。
+</div>
+
+<div class="card" id="card0">
+  <h2>第 0 步：过桥（确认第 1 次）</h2>
+  <p class="desc">你的测试币现在在 Ethereum Sepolia 上，先跨到 Base Sepolia 才能部署。点下面按钮打开官方桥：方向选 <b>From = Sepolia、To = Base Sepolia</b>（别选反、别选主网），金额填 <b>0.02</b>，点 <b>Deposit</b> 并在 OKX 弹窗里确认。等几分钟到账后，<b>用浏览器后退回到这一页</b>，继续第 1 步。</p>
+  <a class="btn secondary" href="https://bridge.base.org" target="_blank" rel="noopener">打开官方桥 bridge.base.org</a>
+  <p class="small">提醒：过桥只点一次，点了 Deposit 之后耐心等到账，不要重复点。</p>
+</div>
+
+<div class="card" id="card1">
+  <h2>第 1 步：连接钱包（不用确认交易）</h2>
+  <p class="desc">点下面按钮连接 OKX 钱包。本页会自己检查：地址必须是测试钱包、网络必须是 Base Sepolia，两样都对了才能往下走。</p>
+  <button class="btn" id="btnConnect">连接钱包</button>
+  <button class="btn secondary" id="btnSwitch" style="display:none">一键切换到 Base Sepolia 网络</button>
+  <div class="status" id="status1">状态：未开始</div>
+</div>
+
+<div class="card" id="card2">
+  <h2>第 2 步：部署（确认第 2 次）</h2>
+  <p class="desc">点一下就把全部搭建一次做完：建好 sAAPL、sNVDA 两只合成股票、部署定投合约、设好汇率、铸好库存。点完后在 OKX 弹窗里确认，然后等它上链（可能要等一小会儿，别关页面）。</p>
+  <button class="btn" id="btnDeploy" disabled>部署 Setup</button>
+  <div class="status" id="status2">状态：未开始（先完成第 1 步）</div>
+</div>
+
+<div class="card" id="card3">
+  <h2>第 3 步：执行一笔定投（确认第 3 次，最后一次）</h2>
+  <p class="desc">用 0.001 个测试 ETH，按 50/50 买入 sAAPL 和 sNVDA 各一份。点完后在 OKX 弹窗里确认，等上链成功，这单的测试网闭环就跑通了。</p>
+  <button class="btn" id="btnDca" disabled>执行定投（0.001 测试 ETH）</button>
+  <div class="status" id="status3">状态：未开始（先完成第 2 步）</div>
+</div>
+
+<p class="small">哪一步报错或看不懂：不要乱点、不要重试，截图发回聊天，管线来判断。</p>
+
+<script>
+"use strict";
+// ===== 内嵌的合约数据（与管线已编译产物逐字节一致，不要改） =====
+const SETUP_BYTECODE = "0x608060405234801561000f575f5ffd5b50604080518082018252601781527f53796e746865746963204170706c6520547261636b6572000000000000000000602080830191909152825180840190935260058352641cd050541360da1b9083015261006b91600161028e565b600180546001600160a01b0319166001600160a01b0392909216919091179055604080518082018252601881527f53796e746865746963204e766964696120547261636b6572000000000000000060208083019190915282518084019093526005835264734e56444160d81b908301526100e691600261028e565b600280546001600160a01b0319166001600160a01b03929092169190911790556040515f9061011490610584565b604051809103905ff08015801561012d573d5f5f3e3d5ffd5b505f80546001600160a01b0319166001600160a01b03838116918217909255600154604051632bdb709760e01b815292166004830152633b9aca006024830152919250632bdb7097906044015f604051808303815f87803b158015610190575f5ffd5b505af11580156101a2573d5f5f3e3d5ffd5b5050600254604051632bdb709760e01b81526001600160a01b039182166004820152633b9aca0060248201529084169250632bdb709791506044015f604051808303815f87803b1580156101f4575f5ffd5b505af1158015610206573d5f5f3e3d5ffd5b505060015461022092506001600160a01b031690506103cb565b600254610235906001600160a01b03166103cb565b5f54600154600254604080516001600160a01b039485168152928416602084015292168183015290517f84c28876604a954be8e23bd5650a11b0132fcee41f2b5b5a59abbd9183c3f9a49181900360600190a15061071b565b5f5f60205f1b600186863060086040516020016102af9594939291906105bf565b60408051601f19818403018152908290526102cd9291602001610612565b60408051808303601f190181525f80845260208401909252925061b20f60901b916362975e6a91908690859083610314565b60608152602001906001900390816102ff5790505b506040518563ffffffff1660e01b81526004016103349493929190610632565b6020604051808303815f875af1158015610350573d5f5f3e3d5ffd5b505050506040513d601f19601f8201168201806040525081019061037491906106b8565b91506001600160a01b0382166103c35760405162461bcd60e51b815260206004820152601060248201526f18dc99585d19508c8c0819985a5b195960821b604482015260640160405180910390fd5b509392505050565b5f8190505f816001600160a01b031663e9a9c8506040518163ffffffff1660e01b8152600401602060405180830381865afa15801561040c573d5f5f3e3d5ffd5b505050506040513d601f19601f8201168201806040525081019061043091906106e5565b604051632474521560e21b8152600481018290523060248201529091506001600160a01b038316906391d1485490604401602060405180830381865afa15801561047c573d5f5f3e3d5ffd5b505050506040513d601f19601f820116820180604052508101906104a091906106fc565b61050057604051632f2ff15d60e01b8152600481018290523060248201526001600160a01b03831690632f2ff15d906044015f604051808303815f87803b1580156104e9575f5ffd5b505af11580156104fb573d5f5f3e3d5ffd5b505050505b5f54604051637227858960e11b81526001600160a01b03918216600482015264174876e80060248201527153746f636b44434120696e76656e746f727960701b60448201529083169063e44f0b12906064015f604051808303815f87803b158015610569575f5ffd5b505af115801561057b573d5f5f3e3d5ffd5b50505050505050565b610c5d8061083983390190565b5f81518084528060208401602086015e5f602082860101526020601f19601f83011685010191505092915050565b60ff8616815260a060208201525f6105da60a0830187610591565b82810360408401526105ec8187610591565b6001600160a01b03959095166060840152505060ff919091166080909101529392505050565b8281525f82518060208501602085015e5f92016020019182525092915050565b60ff85168152836020820152608060408201525f6106536080830185610591565b828103606084015280845180835260208301915060208160051b840101602087015f5b838110156106a857601f19868403018552610692838351610591565b6020958601959093509190910190600101610676565b50909a9950505050505050505050565b5f602082840312156106c8575f5ffd5b81516001600160a01b03811681146106de575f5ffd5b9392505050565b5f602082840312156106f5575f5ffd5b5051919050565b5f6020828403121561070c575f5ffd5b815180151581146106de575f5ffd5b610111806107285f395ff3fe6080604052348015600e575f5ffd5b50600436106058575f3560e01c80632dd3100014605c57806389b95080146084578063b4b477db146096578063ce0f2fd41460ad578063de5d547e1460be578063e9d2f6121460c9575b5f5ffd5b606761b20f60901b81565b6040516001600160a01b0390911681526020015b60405180910390f35b6001546067906001600160a01b031681565b60a0633b9aca0081565b604051908152602001607b565b5f546067906001600160a01b031681565b60a064174876e80081565b6002546067906001600160a01b03168156fea2646970667358221220ec50a82b27a974715080623af1b45231c00fb799ad9e68d60ae2404074e468a264736f6c634300081e00336080604052348015600e575f5ffd5b505f80546001600160a01b03191633179055610c308061002d5f395ff3fe608060405260043610610057575f3560e01c80631b9a91a4146100625780632bdb709714610083578063318f8a7a146100a25780633335239f146100e05780638da5cb5b146100ff578063cd1dd06c14610135575f5ffd5b3661005e57005b5f5ffd5b34801561006d575f5ffd5b5061008161007c3660046108ee565b610148565b005b34801561008e575f5ffd5b5061008161009d3660046108ee565b610291565b3480156100ad575f5ffd5b506100cd6100bc366004610916565b60016020525f908152604090205481565b6040519081526020015b60405180910390f35b3480156100eb575f5ffd5b506100816100fa366004610916565b610390565b34801561010a575f5ffd5b505f5461011d906001600160a01b031681565b6040516001600160a01b0390911681526020016100d7565b61008161014336600461097e565b610457565b5f546001600160a01b0316331461017a5760405162461bcd60e51b815260040161017190610a4b565b60405180910390fd5b6001600160a01b0382166101ba5760405162461bcd60e51b81526020600482015260076024820152667a65726f20746f60c81b6044820152606401610171565b5f826001600160a01b0316826040515f6040518083038185875af1925050503d805f8114610203576040519150601f19603f3d011682016040523d82523d5f602084013e610208565b606091505b50509050806102495760405162461bcd60e51b815260206004820152600d60248201526c1dda5d1a191c985dc819985a5b609a1b6044820152606401610171565b826001600160a01b03167f8455ae6be5d92f1df1c3c1484388e247a36c7e60d72055ae216dbc258f257d4b8360405161028491815260200190565b60405180910390a2505050565b5f546001600160a01b031633146102ba5760405162461bcd60e51b815260040161017190610a4b565b6001600160a01b0382166102fd5760405162461bcd60e51b815260206004820152600a6024820152693d32b937903a37b5b2b760b11b6044820152606401610171565b5f81116103385760405162461bcd60e51b81526020600482015260096024820152687a65726f207261746560b81b6044820152606401610171565b6001600160a01b0382165f8181526001602052604090819020839055517fd0052b410d0cb795a7f6c819df26e4fa449395ba08d12ff743ca0646827e797c906103849084815260200190565b60405180910390a25050565b5f546001600160a01b031633146103b95760405162461bcd60e51b815260040161017190610a4b565b6040516370a0823160e01b81523060048201526001600160a01b038216907f5af8184bef8e4b45eb9f6ed7734d04da38ced226495548f46e0c8ff8d7d9a5249082906370a0823190602401602060405180830381865afa15801561041f573d5f5f3e3d5ffd5b505050506040513d601f19601f820116820180604052508101906104439190610a6e565b60405190815260200160405180910390a250565b5f341161048f5760405162461bcd60e51b81526020600482015260066024820152650dcde40cae8d60d31b6044820152606401610171565b841580159061049d57508483145b6104d55760405162461bcd60e51b8152602060048201526009602482015268189859081a5b9c1d5d60ba1b6044820152606401610171565b5f805b8481101561050e578585828181106104f2576104f2610a85565b90506020020135826105049190610aad565b91506001016104d8565b50806127101461054f5760405162461bcd60e51b815260206004820152600c60248201526b062707320213d2031303030360a41b6044820152606401610171565b5f8667ffffffffffffffff81111561056957610569610ac6565b604051908082528060200260200182016040528015610592578160200160208202803683370190505b5090505f5b8781101561087d575f60015f8b8b858181106105b5576105b5610a85565b90506020020160208101906105ca9190610916565b6001600160a01b03166001600160a01b031681526020019081526020015f205490505f81116106285760405162461bcd60e51b815260206004820152600a6024820152691c985d19481d5b9cd95d60b21b6044820152606401610171565b5f61271089898581811061063e5761063e610a85565b90506020020135346106509190610ada565b61065a9190610af1565b90505f670de0b6b3a76400006106708484610ada565b61067a9190610af1565b90505f81116106b65760405162461bcd60e51b81526020600482015260086024820152671e995c9bc81bdd5d60c21b6044820152606401610171565b808c8c868181106106c9576106c9610a85565b90506020020160208101906106de9190610916565b6040516370a0823160e01b81523060048201526001600160a01b0391909116906370a0823190602401602060405180830381865afa158015610722573d5f5f3e3d5ffd5b505050506040513d601f19601f820116820180604052508101906107469190610a6e565b10156107845760405162461bcd60e51b815260206004820152600d60248201526c6c6f7720696e76656e746f727960981b6044820152606401610171565b8085858151811061079757610797610a85565b6020026020010181815250508b8b858181106107b5576107b5610a85565b90506020020160208101906107ca9190610916565b60405163a9059cbb60e01b8152336004820152602481018390526001600160a01b03919091169063a9059cbb906044016020604051808303815f875af1158015610816573d5f5f3e3d5ffd5b505050506040513d601f19601f8201168201806040525081019061083a9190610b10565b6108725760405162461bcd60e51b81526020600482015260096024820152681e19995c8819985a5b60ba1b6044820152606401610171565b505050600101610597565b50336001600160a01b03167f255fd215338c97c8fee130925d8ee0f4d17b070fbbe744131e6d7c7cca7b9e678989843489896040516108c196959493929190610b57565b60405180910390a25050505050505050565b80356001600160a01b03811681146108e9575f5ffd5b919050565b5f5f604083850312156108ff575f5ffd5b610908836108d3565b946020939093013593505050565b5f60208284031215610926575f5ffd5b61092f826108d3565b9392505050565b5f5f83601f840112610946575f5ffd5b50813567ffffffffffffffff81111561095d575f5ffd5b6020830191508360208260051b8501011115610977575f5ffd5b9250929050565b5f5f5f5f5f5f60608789031215610993575f5ffd5b863567ffffffffffffffff8111156109a9575f5ffd5b6109b589828a01610936565b909750955050602087013567ffffffffffffffff8111156109d4575f5ffd5b6109e089828a01610936565b909550935050604087013567ffffffffffffffff8111156109ff575f5ffd5b8701601f81018913610a0f575f5ffd5b803567ffffffffffffffff811115610a25575f5ffd5b896020828401011115610a36575f5ffd5b60208201935080925050509295509295509295565b6020808252600990820152683737ba1037bbb732b960b91b604082015260600190565b5f60208284031215610a7e575f5ffd5b5051919050565b634e487b7160e01b5f52603260045260245ffd5b634e487b7160e01b5f52601160045260245ffd5b80820180821115610ac057610ac0610a99565b92915050565b634e487b7160e01b5f52604160045260245ffd5b8082028115828204841417610ac057610ac0610a99565b5f82610b0b57634e487b7160e01b5f52601260045260245ffd5b500490565b5f60208284031215610b20575f5ffd5b8151801515811461092f575f5ffd5b81835281816020850137505f828201602090810191909152601f909101601f19169091010190565b608080825281018690525f8760a08301825b89811015610b97576001600160a01b03610b82846108d3565b16825260209283019290910190600101610b69565b50838103602080860191909152885180835291810192508801905f5b81811015610bd1578251845260209384019390920191600101610bb3565b5050508560408401528281036060840152610bed818587610b2f565b999850505050505050505056fea26469706673582212208c6ef73b2df71f85099d551ad5d3fde4b04a35a28934dfa4b5d54c9760ee076864736f6c634300081e0033";
+const SETUP_ABI = [{"inputs":[],"stateMutability":"nonpayable","type":"constructor"},{"anonymous":false,"inputs":[{"indexed":false,"internalType":"address","name":"stockDCA","type":"address"},{"indexed":false,"internalType":"address","name":"sAAPL","type":"address"},{"indexed":false,"internalType":"address","name":"sNVDA","type":"address"}],"name":"SetupComplete","type":"event"},{"inputs":[],"name":"FACTORY","outputs":[{"internalType":"address","name":"","type":"address"}],"stateMutability":"view","type":"function"},{"inputs":[],"name":"INVENTORY","outputs":[{"internalType":"uint256","name":"","type":"uint256"}],"stateMutability":"view","type":"function"},{"inputs":[],"name":"RATE_PER_ETH","outputs":[{"internalType":"uint256","name":"","type":"uint256"}],"stateMutability":"view","type":"function"},{"inputs":[],"name":"sAAPL","outputs":[{"internalType":"address","name":"","type":"address"}],"stateMutability":"view","type":"function"},{"inputs":[],"name":"sNVDA","outputs":[{"internalType":"address","name":"","type":"address"}],"stateMutability":"view","type":"function"},{"inputs":[],"name":"stockDCA","outputs":[{"internalType":"address","name":"","type":"address"}],"stateMutability":"view","type":"function"}];
+const DCA_ABI = [
+  "function executeDCA(address[] tokens, uint256[] bps, string memo) payable"
+];
+const ERC20_ABI = [
+  "function balanceOf(address account) view returns (uint256)",
+  "function decimals() view returns (uint8)"
+];
+
+// ===== 硬校验常量 =====
+const EXPECTED_ADDRESS = "0x111111cab58e134a2e3ecd8d3fb72488cf01fefa";
+const CHAIN_ID = 84532;
+const CHAIN_HEX = "0x14a34";
+const EXPLORER = "https://sepolia.basescan.org";
+const DCA_MEMO = "StockDCA test #1 50/50";
+
+let provider = null;
+let signer = null;
+let userAddress = null;
+let checksPassed = false;
+let setupAddress = null, dcaAddress = null, aaplAddress = null, nvdaAddress = null;
+
+const $ = (id) => document.getElementById(id);
+
+function setStatus(el, text, kind) {
+  el.className = "status" + (kind ? " " + kind : "");
+  el.innerHTML = text;
+}
+function txLink(hash) {
+  return '<a class="tx" href="' + EXPLORER + '/tx/' + hash + '" target="_blank" rel="noopener">' + hash + '</a>';
+}
+function friendlyError(e) {
+  const msg = (e && (e.shortMessage || e.message)) || String(e);
+  const code = e && (e.code || (e.info && e.info.error && e.info.error.code));
+  if (code === "ACTION_REJECTED" || code === 4001 || /user rejected|denied/i.test(msg)) {
+    return "你点了取消，这笔没有发出去。准备好了再点一次按钮就行。";
+  }
+  if (/insufficient funds/i.test(msg)) {
+    return "Base Sepolia 上的测试 ETH 不够。先确认第 0 步过桥的 0.02 个已经到账（等几分钟再刷新本页），再回来点。";
+  }
+  if (/chain|network/i.test(msg)) {
+    return "网络不对。请先切到 Base Sepolia 网络再试。";
+  }
+  return "出错了：" + msg.slice(0, 220) + "。先别重试，截图发回聊天。";
+}
+
+async function refreshChecks() {
+  if (!provider || !userAddress) return false;
+  let netOk = false, addrOk = false, balText = "";
+  try {
+    const net = await provider.getNetwork();
+    netOk = Number(net.chainId) === CHAIN_ID;
+  } catch (e) { /* 网络读取失败按不对处理 */ }
+  addrOk = userAddress.toLowerCase() === EXPECTED_ADDRESS.toLowerCase();
+  try {
+    const bal = await provider.getBalance(userAddress);
+    balText = "<br>Base Sepolia 余额：" + ethers.formatEther(bal) + " ETH";
+  } catch (e) { /* 余额读不到不阻塞 */ }
+
+  const addrLine = "当前地址：<span class='addr'>" + userAddress + "</span>" +
+    (addrOk ? " ✅ 是测试钱包" : " ❌ <b>这不是测试钱包！</b>请在 OKX 里切回测试钱包账户（0x1111…fefa）再刷新本页。");
+  let netLine;
+  if (netOk) {
+    netLine = "<br>当前网络：Base Sepolia ✅";
+    $("btnSwitch").style.display = "none";
+  } else {
+    netLine = "<br>当前网络：不是 Base Sepolia ❌ 请点上面黑色按钮一键切换，或在 OKX 里手动切到 Base Sepolia。";
+    $("btnSwitch").style.display = "block";
+  }
+  checksPassed = addrOk && netOk;
+  setStatus($("status1"),
+    "状态：" + (checksPassed ? "✅ 已连接，地址和网络都对，可以做第 2 步" : "已连接，但还没通过检查") +
+    "<br>" + addrLine + netLine + balText,
+    checksPassed ? "ok" : "err");
+  $("btnDeploy").disabled = !checksPassed || !!setupAddress;
+  return checksPassed;
+}
+
+async function connect() {
+  const st = $("status1");
+  if (typeof ethers === "undefined") {
+    setStatus(st, "状态：页面组件没加载出来（网络问题）。请检查网络后刷新本页。", "err");
+    return;
+  }
+  if (!window.ethereum) {
+    setStatus(st, "状态：没检测到钱包。请确认你是在 <b>OKX App 的内置浏览器</b>里打开本页（不要用普通浏览器）。", "err");
+    return;
+  }
+  try {
+    setStatus(st, "状态：正在连接，请在 OKX 弹窗里点连接/授权（这一步不是交易、不花钱）…", "wait");
+    provider = new ethers.BrowserProvider(window.ethereum);
+    await provider.send("eth_requestAccounts", []);
+    signer = await provider.getSigner();
+    userAddress = await signer.getAddress();
+    window.ethereum.on && window.ethereum.on("chainChanged", () => location.reload());
+    window.ethereum.on && window.ethereum.on("accountsChanged", () => location.reload());
+    await refreshChecks();
+  } catch (e) {
+    setStatus(st, "状态：" + friendlyError(e), "err");
+  }
+}
+
+async function switchNetwork() {
+  try {
+    await window.ethereum.request({
+      method: "wallet_switchEthereumChain",
+      params: [{ chainId: CHAIN_HEX }]
+    });
+  } catch (e) {
+    if (e && (e.code === 4902 || /not.*added|Unrecognized chain/i.test(e.message || ""))) {
+      await window.ethereum.request({
+        method: "wallet_addEthereumChain",
+        params: [{
+          chainId: CHAIN_HEX,
+          chainName: "Base Sepolia",
+          nativeCurrency: { name: "ETH", symbol: "ETH", decimals: 18 },
+          rpcUrls: ["https://sepolia.base.org"],
+          blockExplorerUrls: [EXPLORER]
+        }]
+      });
+    } else {
+      setStatus($("status1"), "状态：" + friendlyError(e), "err");
+    }
+  }
+}
+
+async function deploy() {
+  const st = $("status2");
+  const btn = $("btnDeploy");
+  btn.disabled = true;
+  try {
+    if (!(await refreshChecks())) throw new Error("地址或网络检查没通过");
+    setStatus(st, "状态：请在 OKX 弹窗里点<b>确认</b>（第 2 次）…", "wait");
+    const factory = new ethers.ContractFactory(SETUP_ABI, SETUP_BYTECODE, signer);
+    const contract = await factory.deploy();
+    const deployTx = contract.deploymentTransaction();
+    setStatus(st, "状态：已发出，正在等上链，别关页面…<br>部署交易：" + txLink(deployTx.hash), "wait");
+    await contract.waitForDeployment();
+    setupAddress = await contract.getAddress();
+    const read = new ethers.Contract(setupAddress, SETUP_ABI, provider);
+    const rs = await Promise.all([read.stockDCA(), read.sAAPL(), read.sNVDA()]);
+    dcaAddress = rs[0]; aaplAddress = rs[1]; nvdaAddress = rs[2];
+    setStatus(st,
+      "状态：✅ 部署完成，股票和库存都建好了。<br>" +
+      "Setup 地址：<span class='addr'>" + setupAddress + "</span><br>" +
+      "定投合约（StockDCA）：<span class='addr'>" + dcaAddress + "</span><br>" +
+      "sAAPL：<span class='addr'>" + aaplAddress + "</span><br>" +
+      "sNVDA：<span class='addr'>" + nvdaAddress + "</span><br>" +
+      "部署交易：" + txLink(deployTx.hash),
+      "ok");
+    $("btnDca").disabled = false;
+    setStatus($("status3"), "状态：可以点上面的按钮了（最后一次确认）", "");
+  } catch (e) {
+    setStatus(st, "状态：" + friendlyError(e), "err");
+    btn.disabled = false;
+  }
+}
+
+async function runDca() {
+  const st = $("status3");
+  const btn = $("btnDca");
+  btn.disabled = true;
+  try {
+    if (!(await refreshChecks())) throw new Error("地址或网络检查没通过");
+    setStatus(st, "状态：请在 OKX 弹窗里点<b>确认</b>（第 3 次，最后一次）…", "wait");
+    const dca = new ethers.Contract(dcaAddress, DCA_ABI, signer);
+    const tx = await dca.executeDCA(
+      [aaplAddress, nvdaAddress],
+      [5000, 5000],
+      DCA_MEMO,
+      { value: ethers.parseEther("0.001") }
+    );
+    setStatus(st, "状态：已发出，正在等上链，别关页面…<br>定投交易：" + txLink(tx.hash), "wait");
+    const rc = await tx.wait();
+    if (!rc || rc.status !== 1) throw new Error("交易上链失败（status=0）");
+    let got = "";
+    try {
+      const t1 = new ethers.Contract(aaplAddress, ERC20_ABI, provider);
+      const t2 = new ethers.Contract(nvdaAddress, ERC20_ABI, provider);
+      const d1 = await t1.decimals();
+      const b1 = await t1.balanceOf(userAddress);
+      const b2 = await t2.balanceOf(userAddress);
+      got = "<br>你的钱包已收到：sAAPL " + ethers.formatUnits(b1, d1) + " 股、sNVDA " + ethers.formatUnits(b2, d1) + " 股 ✅";
+    } catch (e) { /* 余额读不到不影响成功判定 */ }
+    setStatus(st,
+      "状态：✅ 定投完成！测试网闭环跑通了。<br>定投交易：" + txLink(tx.hash) + got +
+      "<br>把这个交易哈希发回聊天，管线去链上核对。",
+      "ok");
+  } catch (e) {
+    setStatus(st, "状态：" + friendlyError(e), "err");
+    btn.disabled = false;
+  }
+}
+
+$("btnConnect").addEventListener("click", connect);
+$("btnSwitch").addEventListener("click", switchNetwork);
+$("btnDeploy").addEventListener("click", deploy);
+$("btnDca").addEventListener("click", runDca);
+</script>
+</body>
+</html>
